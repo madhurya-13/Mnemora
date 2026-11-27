@@ -21,8 +21,20 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9+#]{2,}", text.casefold())) - {"user", "the", "and", "with", "for", "from", "that"}
 
 
+_CONTEXT_SCOPED = re.compile(
+    r"\b(for this (?:project|task|answer|request|conversation|response)|this time|for now|"
+    r"right now|in this (?:answer|reply|response)|today only)\b",
+    re.I,
+)
+
+
 def detect_conflict(existing, new_content: str, new_category: str, *, semantic_similarity: float | None = None) -> ConflictAssessment | None:
     if existing.category != new_category:
+        return None
+    # A deliberately context-scoped statement ("for this project I prefer Java")
+    # does not replace the user's general preference, so it must not be staged
+    # as a global conflict. Adaptive learning already treats it as scoped.
+    if _CONTEXT_SCOPED.search(new_content or ""):
         return None
     if new_category == "preferences":
         old_value, new_value = _preference_value(existing.content), _preference_value(new_content)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -19,6 +20,40 @@ from app.models.memory import Memory, MemoryConflict, MemoryRetrievalEvent, Memo
 from app.retrieval import context_builder, query_analyzer, query_expander, ranker
 
 logger = logging.getLogger(__name__)
+
+# Retrieval-usage counts are a ranking tie-breaker, not correctness data. A short
+# bounded cache avoids repeating an aggregate join on every chat turn.
+_usage_cache: dict[str, tuple[float, dict[str, int]]] = {}
+_usage_lock = threading.Lock()
+_USAGE_CACHE_MAX = 512
+
+
+def _usage_counts(db: Session, user_id: UUID) -> dict[str, int]:
+    ttl = settings.retrieval_usage_cache_seconds
+    key = str(user_id)
+    if ttl > 0:
+        with _usage_lock:
+            cached = _usage_cache.get(key)
+            if cached is not None and (time.monotonic() - cached[0]) < ttl:
+                return cached[1]
+    rows = db.execute(
+        select(MemoryRetrievalItem.memory_id, func.count(MemoryRetrievalItem.item_id))
+        .join(MemoryRetrievalEvent, MemoryRetrievalEvent.event_id == MemoryRetrievalItem.event_id)
+        .where(MemoryRetrievalEvent.user_id == user_id, MemoryRetrievalItem.selected.is_(True))
+        .group_by(MemoryRetrievalItem.memory_id)
+    ).all()
+    usage = {str(memory_id): int(count) for memory_id, count in rows}
+    if ttl > 0:
+        with _usage_lock:
+            if len(_usage_cache) >= _USAGE_CACHE_MAX:
+                _usage_cache.pop(next(iter(_usage_cache)), None)
+            _usage_cache[key] = (time.monotonic(), usage)
+    return usage
+
+
+def clear_usage_cache() -> None:
+    with _usage_lock:
+        _usage_cache.clear()
 
 
 @dataclass
@@ -103,11 +138,33 @@ async def retrieve(
         has_approved = db.scalar(select(Memory.memory_id).where(*_memory_predicates(
             user_id, category=category, min_importance=min_importance, date_from=date_from, date_to=date_to,
         )).limit(1))
-        query_vectors = await embeddings.embed_texts(query_texts) if has_approved else []
-        semantic_lists = await asyncio.gather(*[
-            asyncio.to_thread(vector_store.query_user, user_id, vector, limit=limit, category=category)
-            for vector in query_vectors
-        ])
+        # Semantic search is an enhancement, never a prerequisite: when the
+        # embedding provider or the vector index is unavailable, retrieval
+        # degrades to keyword + ranking instead of failing the request.
+        query_vectors: list[list[float]] = []
+        if has_approved:
+            try:
+                query_vectors = await embeddings.embed_texts(query_texts)
+            except (embeddings.EmbeddingConfigurationError, embeddings.EmbeddingServiceError):
+                logger.warning("Semantic retrieval unavailable; continuing with keyword retrieval.")
+                query_vectors = []
+        if query_vectors:
+            results = await asyncio.gather(
+                *[
+                    asyncio.to_thread(
+                        vector_store.query_user, user_id, vector, limit=limit, category=category
+                    )
+                    for vector in query_vectors
+                ],
+                return_exceptions=True,
+            )
+            semantic_lists = [
+                item for item in results if isinstance(item, list)
+            ]
+            if len(semantic_lists) != len(results):
+                logger.warning("Vector search partly unavailable; continuing with available results.")
+        else:
+            semantic_lists = []
         semantic_ids: set[str] = set()
         for matches in semantic_lists:
             ids: list[str] = []
@@ -131,13 +188,7 @@ async def retrieve(
                 memory_by_id[str(memory.memory_id)] = memory
 
     fused = ranker.reciprocal_rank_fusion(rankings)
-    usage_rows = db.execute(
-        select(MemoryRetrievalItem.memory_id, func.count(MemoryRetrievalItem.item_id))
-        .join(MemoryRetrievalEvent, MemoryRetrievalEvent.event_id == MemoryRetrievalItem.event_id)
-        .where(MemoryRetrievalEvent.user_id == user_id, MemoryRetrievalItem.selected.is_(True))
-        .group_by(MemoryRetrievalItem.memory_id)
-    ).all()
-    usage = {str(memory_id): count for memory_id, count in usage_rows}
+    usage = _usage_counts(db, user_id)
 
     candidates: list[dict[str, Any]] = []
     for memory_id, memory in memory_by_id.items():

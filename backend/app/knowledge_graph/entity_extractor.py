@@ -200,20 +200,26 @@ _INTEREST_CUE = re.compile(
 _LIKE_CUE = re.compile(
     r"\b(?:i\s+like|i\s+love|i\s+enjoy)\s+([^.!?;,\n]{2,80})", re.IGNORECASE
 )
+# Proper names may contain lowercase connectors ("Technical University of
+# Munich", "Van Gogh Museum"). Only these unambiguous connectors are allowed so
+# a name never swallows the following clause.
+_PROPER = r"[A-Z][A-Za-z0-9.&'’-]*"
+_NAME_SEQ = rf"({_PROPER}(?:\s+(?:(?:of|the|de|del|van|von)\s+)?{_PROPER}){{0,3}})"
+
 _INSTITUTION_CUE = re.compile(
-    r"\b(?:study|studying|studied|studies)\s+at\s+([A-Z][A-Za-z0-9.&'’-]*(?:\s+[A-Z][A-Za-z0-9.&'’-]*){0,3})"
+    rf"\b(?:study|studying|studied|studies)\s+at\s+{_NAME_SEQ}"
 )
 _ORGANIZATION_CUE = re.compile(
-    r"\b(?:work|working|worked|works)\s+(?:at|for)\s+([A-Z][A-Za-z0-9.&'’-]*(?:\s+[A-Z][A-Za-z0-9.&'’-]*){0,3})"
+    rf"\b(?:work|working|worked|works)\s+(?:at|for)\s+{_NAME_SEQ}"
 )
 _LOCATION_CUE = re.compile(
-    r"\b(?:live|living|lived|based|located)\s+in\s+([A-Z][A-Za-z0-9.’'-]*(?:\s+[A-Z][A-Za-z0-9.’'-]*){0,2})"
+    rf"\b(?:live|living|lived|based|located)\s+in\s+{_NAME_SEQ}"
 )
 _PERSON_CUE = re.compile(
     r"\bmy\s+(?:friend|colleague|manager|professor|teacher|mentor|brother|sister|partner|teammate)\s+([A-Z][A-Za-z'’-]+)"
 )
 _EVENT_CUE = re.compile(
-    r"\b(?:attending|attended|going\s+to|presenting\s+at)\s+([A-Z][A-Za-z0-9.'’-]*(?:\s+[A-Z][A-Za-z0-9.'’-]*){0,2})"
+    rf"\b(?:attending|attended|going\s+to|presenting\s+at)\s+{_NAME_SEQ}"
 )
 _LEARNING_CUE = re.compile(
     r"\b(?:learning|learn|studying|study|learning\s+about|reading\s+about)\s+([A-Za-z][A-Za-z0-9.+#_-]*(?:\s+[A-Za-z][A-Za-z0-9.+#_-]*){0,2})",
