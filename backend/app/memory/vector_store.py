@@ -104,6 +104,26 @@ def query_user(
         raise VectorStoreError("The memory search index is unavailable.") from error
 
 
+def list_user_records(user_id: UUID, path: str | None = None) -> list[dict[str, Any]]:
+    """Return this owner's stored vectors so relational and vector state can be compared."""
+    try:
+        result = _get(path).get(where={"user_id": str(user_id)}, include=["documents", "metadatas"])
+        ids = result.get("ids") or []
+        documents = result.get("documents") or []
+        metadatas = result.get("metadatas") or []
+        records: list[dict[str, Any]] = []
+        for index, memory_id in enumerate(ids):
+            records.append({
+                "id": str(memory_id),
+                "document": documents[index] if index < len(documents) else "",
+                "metadata": metadatas[index] if index < len(metadatas) else {},
+            })
+        return records
+    except Exception as error:
+        logger.error("Chroma list failed (%s).", type(error).__name__)
+        raise VectorStoreError("The memory index could not be inspected.") from error
+
+
 def count_vectors(path: str | None = None) -> int:
     try:
         return int(_get(path).count())

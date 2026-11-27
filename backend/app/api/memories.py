@@ -3,12 +3,13 @@
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 from app.database.db import SessionLocal, get_db
-from app.memory import retriever, service, workflow
+from app.memory import privacy, retriever, service, workflow
 from app.memory.embeddings import EmbeddingConfigurationError, EmbeddingServiceError
 from app.memory.service import MemoryConflictError, MemoryNotFoundError, MemoryUnsafeContentError
 from app.models.conversation import Conversation
@@ -36,6 +37,7 @@ from app.schemas.memory import (
     QueryAnalysisResponse,
     RetrievalStatsResponse,
 )
+from app.security.rate_limit import read_rate_limit, write_rate_limit
 from app.services.session_service import get_current_user
 from app.retrieval import hybrid_retriever, query_analyzer
 
@@ -133,7 +135,7 @@ def list_memories(
     return MemoryPage(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get("/stats", response_model=MemoryStats)
+@router.get("/stats", response_model=MemoryStats, dependencies=[Depends(read_rate_limit)])
 def get_memory_stats(
     db: Session = Depends(get_db), user: User = Depends(get_current_user)
 ) -> MemoryStats:
@@ -273,6 +275,48 @@ def retry_extractions(
     if jobs:
         background_tasks.add_task(workflow.process_pending_jobs, _factory(db))
     return {"queued": len(jobs)}
+
+
+@router.get("/export")
+def export_memories(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> JSONResponse:
+    """Download a complete, owner-scoped export of stored memory data."""
+    payload = privacy.export_user_data(db, user.user_id)
+    return JSONResponse(
+        content=payload,
+        headers={
+            "Content-Disposition": 'attachment; filename="mnemora-memory-export.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/retention/purge", dependencies=[Depends(write_rate_limit)])
+async def purge_expired(
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    """Retire temporary memories past their TTL and remove them from the index."""
+    result = await privacy.purge_expired_and_sync(db, user.user_id, factory=_factory(db))
+    pending = db.scalar(select(MemoryVectorOutbox.operation_id).where(
+        MemoryVectorOutbox.user_id == user.user_id,
+    ).limit(1)) is not None
+    return {**result, "vector_cleanup_pending": bool(pending)}
+
+
+@router.delete("", dependencies=[Depends(write_rate_limit)])
+async def purge_all_memories(
+    confirm: str = Query(..., max_length=40, description="Must equal DELETE_ALL_MEMORIES."),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> dict[str, object]:
+    """Irreversibly delete every memory for this owner, including vector entries."""
+    if confirm != "DELETE_ALL_MEMORIES":
+        raise HTTPException(status_code=400, detail="Confirmation value does not match.")
+    result = await privacy.purge_all_memories(db, user.user_id)
+    return result
 
 
 @router.get("/{memory_id}", response_model=MemoryResponse)
