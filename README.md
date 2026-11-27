@@ -1,6 +1,6 @@
 # MNEMORA — An AI That Remembers, Learns and Evolves
 
-MNEMORA is a personal assistant designed to gain useful context over time. Milestone 1 established the project scaffold, Milestone 2 added Gemini chat, and Milestone 3 added persistent guest-owned conversations. Milestone 4 adds reviewable long-term memories, relational metadata, Chroma vectors, semantic retrieval, and a memory dashboard. Milestone 5 adds retrieval intelligence, Milestone 6 adds voice mode plus image and audio input, Milestone 7 adds adaptive memory with reviewable preference learning, memory evolution, decay, patterns, feedback and personalization, Milestone 8 adds a persistent, user-scoped knowledge graph with multi-hop reasoning, temporal facts, visualization and full user control, and Milestone 9 adds bounded agentic automation: deterministic planning, allowlisted tools, single-use approvals, verified outcomes, monitoring, recovery, reusable workflows and an Agent Control Center.
+MNEMORA is a personal assistant designed to gain useful context over time. Milestone 1 established the project scaffold, Milestone 2 added Gemini chat, and Milestone 3 added persistent guest-owned conversations. Milestone 4 adds reviewable long-term memories, relational metadata, Chroma vectors, semantic retrieval, and a memory dashboard. Milestone 5 adds retrieval intelligence, Milestone 6 adds voice mode plus image and audio input, Milestone 7 adds adaptive memory with reviewable preference learning, memory evolution, decay, patterns, feedback and personalization, Milestone 8 adds a persistent, user-scoped knowledge graph with multi-hop reasoning, temporal facts, visualization and full user control, Milestone 9 adds bounded agentic automation: deterministic planning, allowlisted tools, single-use approvals, verified outcomes, monitoring, recovery, reusable workflows and an Agent Control Center, and Milestone 10 hardens the whole system and makes it measurable and deployable: email/password accounts on the existing cookie session, API and AI security controls with 35 security tests, a six-suite AI evaluation framework with a dashboard, a measured performance benchmark, health/readiness/metrics plus a monitoring dashboard, backup and restore tooling, Docker Compose deployment, a GitHub Actions pipeline and the complete documentation set.
 
 ## Objectives and planned capabilities
 
@@ -156,7 +156,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1"
 python -m pytest
 ```
 
-The tests cover health/CORS, guest identity, conversation persistence, memory extraction validation, approvals, CRUD, owner isolation, vector outbox retries, semantic filtering, and chat context integration. Provider calls are mocked. On systems where Windows Application Control blocks Chroma's native `grpcio` extension, the real persistent Chroma test is skipped; this runtime limitation is recorded below.
+The suite contains 225 tests covering health/CORS, guest and account identity, conversation persistence, memory extraction validation, approvals, CRUD, owner isolation, vector outbox retries, semantic filtering, chat context integration, security hardening (`tests/security/`, 35 tests), the evaluation framework (`tests/test_evaluation.py`, 9), end-to-end workflows 1-10 (`tests/test_e2e_workflows.py`, 10) and monitoring (`tests/test_monitoring.py`, 7). Provider calls are mocked, so no API key is needed for CI. See `docs/FINAL_TEST_REPORT.md` for the recorded results and `docs/VERIFICATION_GUIDE.md` for the Windows walkthrough. On systems where Windows Application Control blocks Chroma's native `grpcio` extension, the real persistent Chroma test is skipped; this runtime limitation is recorded below.
 
 ## GitHub preparation
 
@@ -1036,3 +1036,56 @@ Observed live: analytics reported 6 executions, 5 completed, 1 failed, 10 verifi
 - Builtin workflows are seeded per user and cannot be deleted; archive them instead.
 - Live verification of `project_analysis` and `web_research` requires their external configuration and was not performed in the default workspace.
 - The SQLite deployment is single-host. Multi-worker coordination relies on database flags and is not a fully distributed scheduler.
+
+## Milestone 10 - Security, Evaluation, Performance and Production Deployment
+
+Milestone 10 keeps the existing architecture (FastAPI, SQLAlchemy/Alembic, Chroma, Gemini, Next.js) and hardens, measures and packages it. No milestone 1-9 feature was removed or rewritten.
+
+### What was added
+
+**Accounts on the existing session.** Guests still get an opaque `HttpOnly` cookie on first use; registering upgrades that same session to an email/password account (`POST /api/v1/auth/register|login|logout|password`, `GET /api/v1/auth/me`). Passwords are stored only as PBKDF2-HMAC-SHA256 hashes (16-byte salt, 390 000 iterations) using the standard library - no second auth system and no new dependency. The sidebar footer now shows the session and a sign-in/create-account form.
+
+**API and AI hardening.** Request body cap (12 MiB), security headers (CSP, `X-Frame-Options`, `nosniff`, referrer/COOP/CORP/permissions policies), request IDs, per-process sliding-window rate limits (chat 30/min, reads 240/min, writes 90/min, auth 20/15 min, agent execution 12/min), origin-only CORS, generic validation errors, docs disabled in production and masked structured logging. Memory, graph, agent and upload resources are ownership-scoped; memory export, retention purge, delete-all with explicit confirmation, and a vector-index consistency/reconcile endpoint were added. Agent tools are validated as a registry (`read_only` / `reversible` / `sensitive`), approvals are single-use and bound to one task, and retrieved content is always labelled untrusted context.
+
+**Evaluation framework and dashboard.** `backend/app/evaluation/` runs six synthetic suites (extraction, retrieval, conflict, graph, adaptive, agent) against the production services, persists every case and metric, and serves `/api/v1/evaluation/*`. The `/evaluation` page runs a suite, shows pass/fail/skip and metrics, lists failed cases with expected vs observed payloads, and compares runs. Provider-dependent extraction cases are skipped honestly when `GOOGLE_API_KEY` is unset.
+
+**Monitoring dashboard.** `/api/v1/system/health|readiness|status|metrics|index/consistency|index/reconcile|admin/overview` plus `/metrics` (Prometheus text). The `/monitoring` page shows overall status, database/vector/LLM/background checks, request counters, error rate, p95 latency, memory counts and index consistency with a one-click repair for the signed-in owner.
+
+**Performance work.** One justified optimisation: a 30-second bounded cache for retrieval usage counts (`RETRIEVAL_USAGE_CACHE_SECONDS`). Measured with `scripts/performance_benchmark.py` (300 memories, 200 retrieval events, 30 iterations, 2 vCPU): mean 8.853 ms uncached vs 8.060 ms cached (-9.0%) in the final run; an earlier run on the same machine measured 10.027 vs 8.295 ms (-17.3%). No Redis, queue or extra service was added.
+
+**Reliability.** Retrieval falls back from semantic to keyword + ranking when embeddings or Chroma fail, context-scoped statements no longer stage global conflicts, failed vector indexing is detected by `/system/index/consistency` and repaired by `/system/index/reconcile`, and chat stays usable when extraction fails.
+
+**Deployment and CI.** `backend/Dockerfile` (non-root, migrations at start, `/data` volume, healthcheck), `frontend/Dockerfile` (multi-stage standalone Next.js), `docker-compose.yml` (named volume for SQLite + Chroma, health-gated startup, loopback ports), `scripts/backup_database.py` (verified SQLite online backup + Chroma archive), `scripts/validate_config.py`, and `.github/workflows/ci.yml` (backend compile/config/tests/benchmark, frontend lint/build, repository secret scan, advisory dependency audit, container builds).
+
+### Documentation
+
+| Document | Contents |
+| --- | --- |
+| `docs/MILESTONE_10_AUDIT.md` | Repository audit, findings, roadmap, components deliberately untouched |
+| `docs/SECURITY.md` | Threat model, auth, API controls, AI/tool security, privacy, the 20-scenario test map |
+| `docs/AI_EVALUATION.md` | Evaluation design, datasets, metrics, measured results and their limits |
+| `docs/PERFORMANCE.md` | Benchmark method, environment, results, the one measured optimisation |
+| `docs/DEPLOYMENT.md` | Environment variables, Docker, production run, migrations, health, rollback, hosting options |
+| `docs/BACKUP_AND_RECOVERY.md` | Backup, restore, verification, migration failures, index repair |
+| `docs/FINAL_TEST_REPORT.md` | Actual test counts, evaluation metrics, benchmark, unverified items |
+| `docs/FINAL_ARCHITECTURE.md` | Final architecture with a Mermaid diagram |
+| `docs/VERIFICATION_GUIDE.md` | Windows/VS Code steps A-G with the manual checklist and acceptance table |
+
+### Milestone 10 verification snapshot (24 Nov 2026)
+
+- Backend: **225 passed, 0 failed, 0 skipped**.
+- Security: **35 passed**; evaluation: **9 passed**; end-to-end: **10 passed**; monitoring: **7 passed**.
+- Evaluation run: 44 cases, 40 passed, 0 failed, 4 skipped (no provider key). Retrieval Precision@K / Recall@K / MRR 1.0000, nDCG@3 0.9132; conflict detection 1.0000 with 0 false conflicts; graph entity precision/recall 1.0000; agent policy valid.
+- Frontend: `npm run lint` clean, `npm run build` success (7 routes including `/evaluation` and `/monitoring`).
+- Migrations: `alembic upgrade head` on a fresh SQLite database reached `0007 (head)`.
+- Not verified here: Docker image builds (no accessible daemon in the build container), the GitHub Actions run itself, and browser click-through of the new pages. These are explicit items in `docs/VERIFICATION_GUIDE.md` steps C and F/G.
+
+### Milestone 10 limitations
+
+- Rate limiting is per process; multiple workers each enforce their own budget.
+- Password reset by email, MFA and email verification are not implemented (no mail provider configured).
+- Vector deletion is best effort; run reconciliation to remove orphans.
+- SQLite remains the default and is single-host; PostgreSQL is supported but not migrated automatically.
+- Prompt-injection defences are layered (untrusted labelling, instruction separation, tool policy, approvals) but not a formal guarantee.
+- Evaluation datasets are small synthetic regression sets, not a public benchmark.
+- The repository has no frontend unit-test runner; lint and production build are the frontend checks.
