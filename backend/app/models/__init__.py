@@ -18,6 +18,7 @@ from app.models.agent import (
     WorkflowTemplate,
 )
 from app.models.conversation import Conversation
+from app.models.evaluation import EvaluationCaseResult, EvaluationRun
 from app.models.graph import (
     GraphEntity,
     GraphHistory,
@@ -34,8 +35,8 @@ from app.models.user import User
 
 __all__ = [
     "AdaptiveProcessingJob", "AdaptiveSettings", "AgentApproval", "AgentExecution",
-    "AgentPlan", "AgentTask", "Conversation", "ExecutionEvent", "GraphEntity",
-    "GraphHistory", "GraphMergeRecord", "GraphRelationship", "GraphSyncRecord",
+    "AgentPlan", "AgentTask", "Conversation", "EvaluationCaseResult", "EvaluationRun",
+    "ExecutionEvent", "GraphEntity", "GraphHistory", "GraphMergeRecord", "GraphRelationship", "GraphSyncRecord",
     "Memory", "MemoryConflict", "MemoryExtractionJob", "MemoryFeedback",
     "MemoryHistory", "MemoryPattern", "MemoryRetrievalEvent", "MemoryRetrievalItem",
     "MemoryVectorOutbox", "Message", "TaskVerification", "ToolInvocation", "User",
