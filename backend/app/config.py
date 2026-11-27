@@ -10,7 +10,30 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     application_name: str = "MNEMORA"
     application_version: str = "1.0.0"
+    environment: Literal["development", "production", "test"] = "development"
     frontend_url: str = "http://localhost:3000"
+    # --- Milestone 10: operational and security settings ---
+    log_level: str = "INFO"
+    log_format: Literal["text", "json"] = "text"
+    log_request_bodies: bool = False
+    max_request_body_bytes: int = Field(default=12 * 1024 * 1024, ge=1024, le=64 * 1024 * 1024)
+    security_headers_enabled: bool = True
+    rate_limit_enabled: bool = True
+    rate_limit_store_size: int = Field(default=20000, ge=1000, le=200000)
+    chat_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
+    read_rate_limit_per_minute: int = Field(default=240, ge=10, le=10000)
+    auth_rate_limit_per_15_minutes: int = Field(default=20, ge=1, le=1000)
+    write_rate_limit_per_minute: int = Field(default=90, ge=1, le=5000)
+    agent_execute_rate_limit_per_minute: int = Field(default=12, ge=1, le=200)
+    password_hash_iterations: int = Field(default=390000, ge=100000, le=2000000)
+    password_min_length: int = Field(default=10, ge=8, le=128)
+    session_cookie_same_site: Literal["lax", "strict", "none"] = "lax"
+    monitoring_enabled: bool = True
+    evaluation_enabled: bool = True
+    evaluation_max_cases: int = Field(default=400, ge=10, le=5000)
+    evaluation_latency_budget_ms: float = Field(default=1500.0, ge=1, le=60000)
+    vector_reconciliation_enabled: bool = True
+    vector_reconciliation_limit: int = Field(default=200, ge=1, le=5000)
     google_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_temperature: float = Field(default=0.7, ge=0, le=2)
@@ -77,6 +100,9 @@ class Settings(BaseSettings):
     retrieval_half_life_personal_days: int = Field(default=1800, ge=1, le=36500)
     retrieval_half_life_other_days: int = Field(default=600, ge=1, le=36500)
     retrieval_min_importance: float = Field(default=0.0, ge=0, le=1)
+    # Short-lived cache for retrieval usage counts. 0 disables it (used by the
+    # benchmark to measure the effect honestly).
+    retrieval_usage_cache_seconds: int = Field(default=30, ge=0, le=600)
     adaptive_processing_enabled: bool = True
     adaptive_job_max_attempts: int = Field(default=5, ge=1, le=20)
     adaptive_preference_confidence_threshold: float = Field(default=0.6, ge=0, le=1)
@@ -124,6 +150,30 @@ class Settings(BaseSettings):
     agent_web_search_timeout_seconds: int = Field(default=15, ge=3, le=60)
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment == "production"
+
+    def startup_warnings(self) -> list[str]:
+        """Configuration problems that a production deployment must fix."""
+        warnings: list[str] = []
+        if self.is_production:
+            if not self.session_cookie_secure:
+                warnings.append("SESSION_COOKIE_SECURE should be true in production.")
+            if self.frontend_url.startswith("http://localhost"):
+                warnings.append("FRONTEND_URL still points at localhost in production.")
+            if self.database_url.startswith("sqlite"):
+                warnings.append("SQLite is in use; ensure the file lives on persistent storage.")
+            if not self.google_api_key.strip():
+                warnings.append("GOOGLE_API_KEY is not configured; chat will return 503.")
+            if self.agent_web_search_api_key and self.environment == "production":
+                warnings.append("Web-search credentials are configured; confirm the provider is trusted.")
+        if not self.google_api_key.strip():
+            warnings.append("GOOGLE_API_KEY is empty: AI responses are unavailable until it is set.")
+        if self.memory_embedding_provider == "openai" and not self.openai_api_key.strip():
+            warnings.append("OPENAI_API_KEY is empty: semantic search falls back to keyword retrieval.")
+        return warnings
 
 
 @lru_cache
