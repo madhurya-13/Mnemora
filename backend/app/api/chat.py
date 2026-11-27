@@ -32,6 +32,7 @@ from app.services.llm_service import (
     LLMServiceError,
     LLMUnavailableError,
 )
+from app.security.rate_limit import chat_rate_limit
 from app.services.session_service import get_current_user
 from app.services.adaptive_memory.workflow import process_adaptive_jobs
 from app.services.voice.preferences import get_preferences
@@ -152,7 +153,7 @@ def _mark_failed(factory: sessionmaker, user_id: UUID, conversation_id: UUID, us
         logger.exception("Could not persist a failed message status.")
 
 
-@router.post("", response_model=ChatResponse)
+@router.post("", response_model=ChatResponse, dependencies=[Depends(chat_rate_limit)])
 async def chat(
     payload: ChatRequest,
     background_tasks: BackgroundTasks,
@@ -190,7 +191,7 @@ async def chat(
         raise HTTPException(status_code=500, detail="The server could not complete this request.") from error
 
 
-@router.post("/stream")
+@router.post("/stream", dependencies=[Depends(chat_rate_limit)])
 async def chat_stream(
     payload: ChatRequest,
     db: Session = Depends(get_db),
@@ -258,7 +259,7 @@ def _resolve_target_conversation_id(conversation_id: str) -> UUID | None:
         raise HTTPException(status_code=400, detail="Invalid conversation ID format.") from error
 
 
-@router.post("/{conversation_id}/message-with-image", response_model=ChatResponse)
+@router.post("/{conversation_id}/message-with-image", response_model=ChatResponse, dependencies=[Depends(chat_rate_limit)])
 async def chat_with_image(
     conversation_id: str,
     background_tasks: BackgroundTasks,
@@ -359,7 +360,7 @@ async def chat_with_image(
         raise HTTPException(status_code=500, detail="The server could not complete this request.") from error
 
 
-@router.post("/{conversation_id}/message-with-audio", response_model=ChatResponse)
+@router.post("/{conversation_id}/message-with-audio", response_model=ChatResponse, dependencies=[Depends(chat_rate_limit)])
 async def chat_with_audio(
     conversation_id: str,
     background_tasks: BackgroundTasks,
